@@ -21,6 +21,7 @@ jobs:
         include:
           - { id: qwen3-8b, repo: Qwen/Qwen3-8B-GGUF, file: Qwen3-8B-Q4_K_M.gguf, extra: '' }
           - { id: gemma4-12b, repo: google/gemma-4-12B-it-qat-q4_0-gguf, file: gemma-4-12b-it-qat-q4_0.gguf, extra: '' }
+          - { id: gemma4-e4b, repo: google/gemma-4-E4B-it-qat-q4_0-gguf, file: gemma-4-E4B_q4_0-it.gguf, extra: '' }
           - { id: hy-mt2-7b, repo: tencent/Hy-MT2-7B-GGUF, file: Hy-MT2-7B-Q4_K_M.gguf, extra: '--mode line' }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -50,7 +51,7 @@ jobs:
           uv sync --extra cpu -q
           uv run python -m luot_engine text-eval --input eval/data/web_zh.jsonl --base-url http://127.0.0.1:47812 --model "$MID" --timeout 900 --out "$GITHUB_WORKSPACE/$MID.json" $EXTRA 2>&1 | tail -30
       - if: always()
-        run: tail -5 llama.log
+        run: grep -i -m5 'pattern\|not supported' llama.log; tail -5 llama.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
