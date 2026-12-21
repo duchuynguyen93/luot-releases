@@ -93,6 +93,21 @@ jobs:
           Get-Content latest.yml
           Get-Item Luot-Setup.exe | Format-List Name, Length
 
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          path: r
+
+      - name: Thu cai de va tu cap nhat
+        shell: pwsh
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ inputs.ref }}
+        run: |
+          & r/test-install.ps1 -New (Resolve-Path s/app/release/Luot-Setup.exe).Path -Version $env:REF.TrimStart('v')
+
       - name: Phat hanh
         shell: pwsh
         working-directory: s/app/release
