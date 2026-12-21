@@ -88,7 +88,8 @@ jobs:
             if (-not (Test-Path $f)) { throw "thieu $f" }
           }
           # Khong bao gio duoc lot du lieu danh gia noi bo vao ban cai
-          $bad = Get-ChildItem win-unpacked -Recurse -File -Include '*.jsonl', '*.pem', '.env*'
+          $bad = Get-ChildItem win-unpacked -Recurse -File -Include '*.jsonl', '*.pem', '*.key', '.env*' |
+            Where-Object { $_.FullName -notlike '*\certifi\cacert.pem' } # bo chung chi CA cong khai cua certifi
           if ($bad) { $bad.FullName; throw 'co file la trong ban cai' }
           Get-Content latest.yml
           Get-Item Luot-Setup.exe | Format-List Name, Length
