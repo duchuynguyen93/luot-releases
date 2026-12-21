@@ -51,7 +51,7 @@ jobs:
           uv sync --extra cpu -q
           uv run python -m luot_engine text-eval --input eval/data/web_zh.jsonl --base-url http://127.0.0.1:47812 --model "$MID" --timeout 900 --out "$GITHUB_WORKSPACE/$MID.json" $EXTRA 2>&1 | tail -30
       - if: always()
-        run: grep -i -m5 'pattern\|not supported' llama.log; tail -5 llama.log
+        run: grep -i -m5 'pattern\|not supported' llama.log || true; tail -5 llama.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
