@@ -37,31 +37,54 @@ Wait-Until { @(Inside | Where-Object Name -eq 'Luot').Count -gt 0 } 60 'app tu m
 Stop-All
 Remove-Item Env:LUOT_TRANSLATOR
 
-Write-Host '== B. ban truoc tu cap nhat'
+# Mo ban dang cai voi $Feed, cho no tu tai xong ban moi, dong app nhu nguoi dung bam X, roi cho $Done dung.
+function Test-SelfUpdate([string]$Name, [string]$Feed, [scriptblock]$Done) {
+  Remove-Item "$env:LOCALAPPDATA\*-updater" -Recurse -Force -ErrorAction SilentlyContinue
+  $env:LUOT_DATA_DIR = Join-Path $work "data$Name"
+  New-Item -ItemType Directory -Force "$env:LUOT_DATA_DIR\app" | Out-Null
+  '{"setupDone":true,"llm":{"provider":"ollama"}}' | Set-Content -Encoding ascii "$env:LUOT_DATA_DIR\app\settings.json"
+  $srv = Start-Process python -ArgumentList '-m', 'http.server', '48123', '--bind', '127.0.0.1', '--directory', "`"$Feed`"" -PassThru -WindowStyle Hidden
+  try {
+    $env:LUOT_UPDATE_URL = 'http://127.0.0.1:48123/'
+    $app = Start-Process (Exe) -PassThru -RedirectStandardOutput "$work\$Name.out" -RedirectStandardError "$work\$Name.err"
+    $want = (Get-FileHash $New).Hash
+    Wait-Until { $f = Get-ChildItem "$env:LOCALAPPDATA\*-updater\pending" -Filter *.exe -ErrorAction SilentlyContinue | Select-Object -First 1; $f -and $f.Name -notlike 'temp*' -and (Get-FileHash $f.FullName -ErrorAction SilentlyContinue).Hash -eq $want } 120 "[$Name] app tu tai ban moi"
+    Start-Sleep 5
+    taskkill /PID $app.Id | Out-Host   # dong binh thuong (WM_CLOSE), nhu bam X
+    Wait-Until $Done 120 "[$Name] tu cai khi dong app"
+  } catch {
+    Get-Content "$work\$Name.out", "$work\$Name.err" -Tail 60 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'updater|rror' } | Out-Host
+    throw
+  } finally {
+    Remove-Item Env:LUOT_UPDATE_URL -ErrorAction SilentlyContinue
+    Stop-Process $srv -Force -ErrorAction SilentlyContinue
+  }
+  Start-Sleep 3
+  Stop-All
+}
+
+Write-Host '== B. ban vua build phai tu cap nhat duoc (feed gia 99.0.0, cung file cai)'
+$feed = Join-Path $work 'feed99'
+New-Item -ItemType Directory -Force $feed | Out-Null
+Copy-Item $New $feed
+(Get-Content "$(Split-Path $New)\latest.yml" -Raw) -replace "(?m)^version: .*$", 'version: 99.0.0' | Set-Content -Encoding utf8NoBOM "$feed\latest.yml"
+# Bo cai xoa sach thu muc cu truoc khi chep file moi: file danh dau bien mat = da that su cai lai.
+$mark = Join-Path (Split-Path (Exe)) 'danh-dau-cu.txt'
+'cu' | Set-Content $mark
+Test-SelfUpdate 'B' $feed { -not (Test-Path $mark) -and (Ver) -eq $Version }
+
+Write-Host '== C. nguon cap nhat mac dinh (GitHub) doc duoc'
+$env:LUOT_DATA_DIR = Join-Path $work 'dataB'
+Start-Process (Exe) -RedirectStandardOutput "$work\C.out" -RedirectStandardError "$work\C.err"
+try { Wait-Until { Select-String -Path "$work\C.out" -Pattern '\[updater\].*(is not available|Found version)' -Quiet } 60 '[C] kiem tra ban moi tren GitHub' }
+catch { Get-Content "$work\C.out" -Tail 40 | Where-Object { $_ -match 'updater' } | Out-Host; throw }
+Stop-All
+
+Write-Host '== D. ban da phat hanh truoc do tu cap nhat len ban nay'
 $prev = gh release list --exclude-drafts --limit 20 --json tagName -q '.[].tagName' | Where-Object { $_ -ne "v$Version" } | Select-Object -First 1
-if (-not $prev) { Write-Host 'chua co ban phat hanh nao truoc do, bo qua B'; exit 0 }
+if (-not $prev -or $prev -eq 'v0.2.0') { Write-Host "bo qua D (ban truoc: $prev; 0.2.0 hong phan cap nhat)"; exit 0 }
 gh release download $prev -p Luot-Setup.exe -D "$work\prev" --clobber
 Install "$work\prev\Luot-Setup.exe"
-Write-Host "da cai ban cu $(Ver)"
-if ("v$(Ver)" -ne $prev) { throw 'khong ha duoc ve ban cu' }
-Remove-Item "$env:LOCALAPPDATA\luot-app-updater" -Recurse -Force -ErrorAction SilentlyContinue
-$env:LUOT_DATA_DIR = Join-Path $work 'dataB'
-New-Item -ItemType Directory -Force "$env:LUOT_DATA_DIR\app" | Out-Null
-'{"setupDone":true,"llm":{"provider":"ollama"}}' | Set-Content -Encoding ascii "$env:LUOT_DATA_DIR\app\settings.json"
-$srv = Start-Process python -ArgumentList '-m', 'http.server', '48123', '--bind', '127.0.0.1', '--directory', "`"$(Split-Path $New)`"" -PassThru -WindowStyle Hidden
-try {
-  $env:LUOT_UPDATE_URL = 'http://127.0.0.1:48123/'
-  $app = Start-Process (Exe) -PassThru -RedirectStandardOutput "$work\b.out" -RedirectStandardError "$work\b.err"
-  $want = (Get-FileHash $New).Hash
-  Wait-Until { $f = Get-ChildItem "$env:LOCALAPPDATA\*-updater\pending" -Filter *.exe -ErrorAction SilentlyContinue | Select-Object -First 1; $f -and $f.Name -notlike 'temp*' -and (Get-FileHash $f.FullName -ErrorAction SilentlyContinue).Hash -eq $want } 150 'app tu tai ban moi'
-  Start-Sleep 5
-  taskkill /PID $app.Id | Out-Host   # dong binh thuong (WM_CLOSE), nhu bam X
-  Wait-Until { (Ver) -eq $Version } 150 "tu cai len $Version khi dong app"
-} catch {
-  Get-Content "$work\b.out", "$work\b.err" -Tail 60 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'updater|rror' } | Out-Host
-  throw
-} finally {
-  Stop-Process $srv -Force -ErrorAction SilentlyContinue
-}
-Stop-All
+if ("v$(Ver)" -ne $prev) { throw "khong ha duoc ve ban cu, dang la $(Ver)" }
+Test-SelfUpdate 'D' (Split-Path $New) { (Ver) -eq $Version }
 Write-Host 'TU CAP NHAT OK'
