@@ -71,6 +71,12 @@ foreach ($sc in 'page', 'popup', 'sleep') {
   $env:LUOT_ENGINE_URL = 'http://127.0.0.1:1'; $env:LUOT_TOKEN = 'test'; Remove-Item Env:LUOT_CAPTION -ErrorAction SilentlyContinue
   $p = Start-Process $exe -ArgumentList "`"$App`"" -WorkingDirectory $App -PassThru -RedirectStandardOutput "$Out\at-$sc.txt" -RedirectStandardError "$Out\at-$sc.err.txt"
   if (-not $p.WaitForExit(420000)) { taskkill /PID $p.Id /T /F | Out-Null; Check "$sc xong trong 7 phut" $false }
-  Get-Content "$Out\at-$sc.txt" -Encoding utf8 | Where-Object { $_ -match 'FAIL|XONG' } | ForEach-Object { Say $_ }
+  $lines = @(Get-Content "$Out\at-$sc.txt" -Encoding utf8) + @(Get-Content "$Out\at-$sc.err.txt" -Encoding utf8)
+  $lines | Where-Object { $_ -match '\] FAIL|XONG|uncaughtException|\[autotest\]|\] \d+/\d+ ' } | ForEach-Object { Say $_ }
+  # Phai co dong tong ket va khong co loi nem ra: chet giua chung ma van xanh la da tung bo lot loi that (0.4.2 nhap)
+  Check "$sc co dong tong ket" ([bool]($lines -match "^\[autotest-$sc\].*\d+/\d+ "))
+  Check "$sc khong co loi nem ra" (-not ($lines -match 'uncaughtException|unhandledRejection|^\[autotest\] l'))
 }
 $log | Set-Content "$Out\ket-qua.txt"
+$bad = @($log | Where-Object { $_ -match '(^|\] )FAIL' })
+if ($bad.Count) { Write-Host "::error::$($bad.Count) muc FAIL"; exit 1 }
