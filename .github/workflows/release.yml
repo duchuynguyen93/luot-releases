@@ -1,0 +1,112 @@
+name: release
+
+# Build bản cài Windows từ repo mã nguồn (riêng tư) rồi phát hành ở đây.
+# Chỉ chạy tay (chủ repo): không có trigger push / pull_request nên fork không chạm được tới khoá.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Tag của repo mã nguồn, vd v0.2.0'
+        required: true
+      notes:
+        description: 'Có gì mới (hiện trong app và trang phát hành)'
+        required: false
+        default: ''
+      publish:
+        description: 'Phát hành luôn (bỏ chọn = chỉ tạo bản nháp)'
+        type: boolean
+        default: false
+      app_smoke:
+        description: 'Chạy thử app đã đóng gói'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - name: Kiem tra ten tag
+        shell: pwsh
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          if ($env:REF -notmatch '^v\d+\.\d+\.\d+$') { throw "ref phai dang vX.Y.Z" }
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: duchuynguyen93/luot
+          ref: refs/tags/${{ inputs.ref }}
+          ssh-key: ${{ secrets.LUOT_DEPLOY_KEY }}
+          persist-credentials: false
+          path: s
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          python-version: '3.12'
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 11.1.1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: So version voi tag
+        shell: pwsh
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          $v = (Get-Content s/app/package.json -Raw | ConvertFrom-Json).version
+          if ("v$v" -ne $env:REF) { throw "app/package.json la $v, tag la $env:REF" }
+
+      # Cùng script với build trên PC, để hai đường không lệch nhau.
+      - name: Build + thu
+        shell: powershell
+        working-directory: s
+        env:
+          APP_SMOKE: ${{ inputs.app_smoke }}
+        run: |
+          $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts\build-windows.ps1')
+          if ($env:APP_SMOKE -ne 'true') { $a += '-SkipInstallerSmoke' }
+          & powershell.exe @a
+          exit $LASTEXITCODE
+
+      - name: Kiem file phat hanh
+        shell: pwsh
+        working-directory: s/app/release
+        run: |
+          foreach ($f in 'Luot-Setup.exe', 'Luot-Setup.exe.blockmap', 'latest.yml') {
+            if (-not (Test-Path $f)) { throw "thieu $f" }
+          }
+          # Khong bao gio duoc lot du lieu danh gia noi bo vao ban cai
+          $bad = Get-ChildItem win-unpacked -Recurse -File -Include '*.jsonl', '*.pem', '.env*'
+          if ($bad) { $bad.FullName; throw 'co file la trong ban cai' }
+          Get-Content latest.yml
+          Get-Item Luot-Setup.exe | Format-List Name, Length
+
+      - name: Phat hanh
+        shell: pwsh
+        working-directory: s/app/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ inputs.ref }}
+          NOTES: ${{ inputs.notes }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = 'Stop'
+          $n = if ($env:NOTES) { $env:NOTES } else { "Lướt $env:REF" }
+          $n | Set-Content -Encoding utf8 ../notes.md
+          # Tạo nháp, tải đủ file, rồi mới công khai: app không bao giờ thấy bản phát hành thiếu file.
+          gh release create $env:REF --draft --title "Lướt $env:REF" --notes-file ../notes.md Luot-Setup.exe Luot-Setup.exe.blockmap latest.yml
+          if ($env:PUBLISH -eq 'true') { gh release edit $env:REF --draft=false --latest }
