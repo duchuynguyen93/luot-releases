@@ -65,4 +65,12 @@ foreach ($mode in 'native', 'custom') {
   $r = Rect; Click ($r.Rt - 23 - 8) ($r.T + 18); Check "$mode nut dong" ($p.WaitForExit(15000))
   if (-not $p.HasExited) { taskkill /PID $p.Id /T /F | Out-Null }
 }
+foreach ($sc in 'shell', 'page') {
+  Say "== autotest $sc"
+  $env:LUOT_DATA_DIR = Join-Path $env:RUNNER_TEMP "at-$sc"; $env:LUOT_AUTOTEST = '1'; $env:LUOT_AUTOTEST_SCENARIO = $sc; $env:LUOT_AUTOTEST_OUT = "$Out\at-$sc"
+  $env:LUOT_ENGINE_URL = 'http://127.0.0.1:1'; $env:LUOT_TOKEN = 'test'; Remove-Item Env:LUOT_CAPTION -ErrorAction SilentlyContinue
+  $p = Start-Process $exe -ArgumentList "`"$App`"" -WorkingDirectory $App -PassThru -RedirectStandardOutput "$Out\at-$sc.txt" -RedirectStandardError "$Out\at-$sc.err.txt"
+  if (-not $p.WaitForExit(240000)) { taskkill /PID $p.Id /T /F | Out-Null; Check "$sc xong trong 4 phut" $false }
+  Get-Content "$Out\at-$sc.txt" -Encoding utf8 | Where-Object { $_ -match 'FAIL|XONG' } | ForEach-Object { Say $_ }
+}
 $log | Set-Content "$Out\ket-qua.txt"
