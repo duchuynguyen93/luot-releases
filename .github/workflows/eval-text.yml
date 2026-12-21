@@ -1,0 +1,59 @@
+name: eval-text
+
+# Chấm bản dịch trang web bằng model thật (chạy CPU, chậm nhưng cùng kết quả). Dữ liệu là câu tự viết.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        required: true
+        description: 'Nhánh / commit mã nguồn'
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: qwen3-8b, repo: Qwen/Qwen3-8B-GGUF, file: Qwen3-8B-Q4_K_M.gguf, extra: '' }
+          - { id: gemma4-12b, repo: google/gemma-4-12B-it-qat-q4_0-gguf, file: gemma-4-12b-it-qat-q4_0.gguf, extra: '' }
+          - { id: hy-mt2-7b, repo: tencent/Hy-MT2-7B-GGUF, file: Hy-MT2-7B-Q4_K_M.gguf, extra: '--mode line' }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: duchuynguyen93/luot
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.LUOT_DEPLOY_KEY }}
+          persist-credentials: false
+          path: s
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          python-version: '3.12'
+      - name: llama.cpp + model
+        run: |
+          mkdir -p l && curl -sfL https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-ubuntu-x64.tar.gz | tar xz -C l
+          curl -sfL --retry 3 -o m.gguf "https://huggingface.co/${{ matrix.repo }}/resolve/main/${{ matrix.file }}"
+          ls -la m.gguf
+          echo "BIN=$PWD/$(find l -name llama-server -type f | head -1)" >> "$GITHUB_ENV"
+      - name: Dich
+        env:
+          MID: ${{ matrix.id }}
+          EXTRA: ${{ matrix.extra }}
+        run: |
+          LD_LIBRARY_PATH="$(dirname "$BIN")" "$BIN" -m m.gguf --host 127.0.0.1 --port 47812 -c 8192 --jinja --reasoning off -np 1 --no-webui -t 4 > llama.log 2>&1 &
+          for i in $(seq 90); do curl -sf http://127.0.0.1:47812/health > /dev/null && break; sleep 2; done
+          cd s/engine
+          uv sync --extra cpu -q
+          uv run python -m luot_engine text-eval --input eval/data/web_zh.jsonl --base-url http://127.0.0.1:47812 --model "$MID" --timeout 900 --out "$GITHUB_WORKSPACE/$MID.json" $EXTRA 2>&1 | tail -30
+      - if: always()
+        run: tail -5 llama.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: ${{ matrix.id }}
+          path: ${{ matrix.id }}.json
+          retention-days: 7
