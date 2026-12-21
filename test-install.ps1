@@ -48,7 +48,7 @@ function Test-SelfUpdate([string]$Name, [string]$Feed, [scriptblock]$Done) {
     $env:LUOT_UPDATE_URL = 'http://127.0.0.1:48123/'
     $app = Start-Process (Exe) -PassThru -RedirectStandardOutput "$work\$Name.out" -RedirectStandardError "$work\$Name.err"
     $want = (Get-FileHash $New).Hash
-    Wait-Until { $f = Get-ChildItem "$env:LOCALAPPDATA\*-updater\pending" -Filter *.exe -ErrorAction SilentlyContinue | Select-Object -First 1; $f -and $f.Name -notlike 'temp*' -and (Get-FileHash $f.FullName -ErrorAction SilentlyContinue).Hash -eq $want } 120 "[$Name] app tu tai ban moi"
+    Wait-Until { $f = Get-ChildItem "$env:LOCALAPPDATA\*-updater\pending\*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1; $f -and $f.Name -notlike 'temp*' -and (Get-FileHash $f.FullName -ErrorAction SilentlyContinue).Hash -eq $want } 120 "[$Name] app tu tai ban moi"
     Start-Sleep 5
     taskkill /PID $app.Id | Out-Host   # dong binh thuong (WM_CLOSE), nhu bam X
     Wait-Until $Done 120 "[$Name] tu cai khi dong app"
