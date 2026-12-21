@@ -1,0 +1,51 @@
+name: try-ui
+
+# Chụp và bấm thử vỏ trình duyệt trên Windows thật (chỉ trang giả lập, không phát hành gì).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Commit / nhánh của repo mã nguồn'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  ui:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: r
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: duchuynguyen93/luot
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.LUOT_DEPLOY_KEY }}
+          persist-credentials: false
+          path: s
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 11.1.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Build
+        shell: pwsh
+        working-directory: s/app
+        run: |
+          pnpm install --frozen-lockfile
+          if (-not (Test-Path node_modules/electron/dist/electron.exe)) { node node_modules/electron/install.js }
+          pnpm build
+      - name: Thu bang chuot that
+        shell: pwsh
+        run: ./r/try-ui.ps1 -App (Resolve-Path s/app).Path -Out (New-Item -ItemType Directory -Force ui-out).FullName
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: ui
+          path: ui-out
+          retention-days: 3
