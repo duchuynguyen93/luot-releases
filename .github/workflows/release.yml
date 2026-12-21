@@ -124,5 +124,5 @@ jobs:
           $n = if ($env:NOTES) { $env:NOTES } else { "Lướt $env:REF" }
           $n | Set-Content -Encoding utf8 ../notes.md
           # Tạo nháp, tải đủ file, rồi mới công khai: app không bao giờ thấy bản phát hành thiếu file.
-          gh release create $env:REF --draft --title "Lướt $env:REF" --notes-file ../notes.md Luot-Setup.exe Luot-Setup.exe.blockmap latest.yml
+          gh release create $env:REF --target main --draft --title "Lướt $env:REF" --notes-file ../notes.md Luot-Setup.exe Luot-Setup.exe.blockmap latest.yml
           if ($env:PUBLISH -eq 'true') { gh release edit $env:REF --draft=false --latest }
