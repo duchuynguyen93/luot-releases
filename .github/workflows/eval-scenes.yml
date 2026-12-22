@@ -1,0 +1,164 @@
+name: eval-scenes
+
+# Chấm xưng hô theo cảnh (docs/plans/14-xung-ho.md) bằng model thật trên CPU. Dữ liệu là câu tự viết.
+# Mọi biến thể dùng CHUNG bộ chấm + dữ liệu của `eval_ref`; chỉ mã dịch là của biến thể.
+on:
+  workflow_dispatch:
+    inputs:
+      refs:
+        required: true
+        description: 'Biến thể, mảng JSON: [{"name":"base1","ref":"abc"}] (name: chữ, số, . _ -; không trùng)'
+      eval_ref:
+        required: true
+        description: 'Nhánh / commit lấy bộ chấm (evalkit) và scenes.jsonl'
+      models:
+        required: true
+        default: '["gemma4-e4b"]'
+        description: 'Mảng JSON id model: gemma4-e4b, gemma4-12b'
+      batch:
+        required: true
+        default: '4'
+        description: 'Số câu mỗi lô (4 = đọc trực tiếp, 16 = dịch sẵn)'
+      seed:
+        required: true
+        default: '1'
+        description: 'Seed lấy mẫu (đo mức nhiễu: chạy baseline với seed khác nhau)'
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        v: ${{ fromJSON(inputs.refs) }}
+        model: ${{ fromJSON(inputs.models) }}
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Chon model
+        env:
+          VNAME: ${{ matrix.v.name }}
+          MID: ${{ matrix.model }}
+        run: |
+          [[ "$VNAME" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "name không hợp lệ: $VNAME"; exit 1; }
+          case "$MID" in
+            gemma4-e4b) repo=google/gemma-4-E4B-it-qat-q4_0-gguf; file=gemma-4-E4B_q4_0-it.gguf ;;
+            gemma4-12b) repo=google/gemma-4-12B-it-qat-q4_0-gguf; file=gemma-4-12b-it-qat-q4_0.gguf ;;
+            *) echo "model lạ: $MID"; exit 1 ;;
+          esac
+          echo "REPO=$repo" >> "$GITHUB_ENV"
+          echo "FILE=$file" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: duchuynguyen93/luot
+          ref: ${{ matrix.v.ref }}
+          ssh-key: ${{ secrets.LUOT_DEPLOY_KEY }}
+          persist-credentials: false
+          path: s
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: duchuynguyen93/luot
+          ref: ${{ inputs.eval_ref }}
+          ssh-key: ${{ secrets.LUOT_DEPLOY_KEY }}
+          persist-credentials: false
+          path: ev
+      - name: Chep bo cham vao bien the
+        run: |
+          rm -rf s/engine/luot_engine/evalkit
+          cp -R ev/engine/luot_engine/evalkit s/engine/luot_engine/evalkit
+          cp ev/engine/luot_engine/__main__.py s/engine/luot_engine/__main__.py
+          mkdir -p s/engine/eval/data
+          cp ev/engine/eval/data/scenes.jsonl s/engine/eval/data/scenes.jsonl
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: m.gguf
+          key: gguf-${{ env.FILE }}
+      - name: llama.cpp + model
+        run: |
+          mkdir -p l && curl -sfL https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-ubuntu-x64.tar.gz | tar xz -C l
+          if [ ! -f m.gguf ]; then
+            curl -sfL --retry 3 -o m.tmp "https://huggingface.co/$REPO/resolve/main/$FILE"
+            mv m.tmp m.gguf
+          fi
+          ls -la m.gguf
+          echo "BIN=$PWD/$(find l -name llama-server -type f | head -1)" >> "$GITHUB_ENV"
+      - name: Dich va cham
+        env:
+          VNAME: ${{ matrix.v.name }}
+          MID: ${{ matrix.model }}
+          SHARD: ${{ matrix.shard }}
+          SEED: ${{ inputs.seed }}
+          BATCH: ${{ inputs.batch }}
+        run: |
+          LD_LIBRARY_PATH="$(dirname "$BIN")" "$BIN" -m m.gguf --host 127.0.0.1 --port 47812 -c 8192 --jinja --reasoning off -np 1 --no-webui -t 4 > llama.log 2>&1 &
+          for i in $(seq 90); do curl -sf http://127.0.0.1:47812/health > /dev/null && break; sleep 2; done
+          curl -sf http://127.0.0.1:47812/health > /dev/null || { echo "llama-server không sẵn sàng"; exit 1; }
+          cd s/engine
+          uv sync --extra cpu -q
+          jq -n --arg n "$VNAME|$MID" '{models:[{name:$n,url:"http://127.0.0.1:47812"}]}' > /tmp/c.json
+          uv run python -m luot_engine eval-scenes --config /tmp/c.json --shard "$SHARD/4" --seed "$SEED" --batch "$BATCH" --timeout 900 --out-dir "$GITHUB_WORKSPACE/out"
+      - if: always()
+        run: '[ ! -f llama.log ] || tail -5 llama.log'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: r-${{ matrix.v.name }}-${{ matrix.model }}-${{ matrix.shard }}
+          path: out
+          retention-days: 7
+          if-no-files-found: warn
+
+  tong:
+    needs: eval
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: duchuynguyen93/luot
+          ref: ${{ inputs.eval_ref }}
+          ssh-key: ${{ secrets.LUOT_DEPLOY_KEY }}
+          persist-credentials: false
+          path: ev
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: r-*
+          path: in
+      - name: Gop va lap bang
+        env:
+          REFS: ${{ inputs.refs }}
+          MODELS: ${{ inputs.models }}
+          SEED: ${{ inputs.seed }}
+        run: |
+          cd ev/engine
+          uv sync --extra cpu -q
+          uv run python -m luot_engine eval-scenes --merge "$GITHUB_WORKSPACE/in" --out-dir "$GITHUB_WORKSPACE/tong"
+          {
+            printf 'seed: %s\n\n' "$SEED"
+            sed '/^## Câu lỗi/,$d' "$GITHUB_WORKSPACE/tong/eval-scenes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Biến thể / model hỏng cả 4 mảnh thì không có trong bảng: nêu tên.
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, os
+          res = json.load(open(os.environ['GITHUB_WORKSPACE'] + '/tong/eval-scenes.json', encoding='utf-8'))
+          have = {m['name'] for m in res['models']}
+          for v in json.loads(os.environ['REFS']):
+              for mid in json.loads(os.environ['MODELS']):
+                  if f"{v['name']}|{mid}" not in have:
+                      print(f"\n**CẢNH BÁO** không có kết quả nào của {v['name']} / {mid}")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tong
+          path: tong
+          retention-days: 30
