@@ -7,6 +7,10 @@ on:
       ref:
         required: true
         description: 'Nhánh / commit mã nguồn'
+      run:
+        required: true
+        default: '{"mode":"page","tok":1120}'
+        description: 'mode: text | page | band | crop | mt (dịch có/không có người nói); tok = số token ảnh, 0 = mặc định'
 
 permissions:
   contents: read
@@ -22,11 +26,7 @@ jobs:
           - { id: e4b, repo: google/gemma-4-E4B-it-qat-q4_0-gguf, file: gemma-4-E4B_q4_0-it.gguf, mm: gemma-4-E4B-it-mmproj.gguf }
           - { id: 12b, repo: google/gemma-4-12B-it-qat-q4_0-gguf, file: gemma-4-12b-it-qat-q4_0.gguf, mm: mmproj-gemma-4-12b-it-qat-q4_0.gguf }
         run:
-          - { mode: text, tok: 0 }
-          - { mode: page, tok: 1120 }
-          - { mode: band, tok: 0 }
-          - { mode: band, tok: 1120 }
-          - { mode: crop, tok: 0 }
+          - ${{ fromJSON(inputs.run) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -54,6 +54,7 @@ jobs:
           for i in $(seq 90); do curl -sf http://127.0.0.1:47812/health > /dev/null && break; sleep 2; done
           curl -sf http://127.0.0.1:47812/health > /dev/null || { tail -20 llama.log; exit 1; }
           cd s/engine && uv sync --extra cpu -q
+          if [ "$MODE" = mt ]; then uv run python -m luot_engine.evalkit.speakers_mt http://127.0.0.1:47812 "$GITHUB_WORKSPACE/out.json"; exit; fi
           uv run python -m luot_engine.evalkit.speakers http://127.0.0.1:47812 "$MODE" "$GITHUB_WORKSPACE/out.json"
       - if: always()
         run: '[ ! -f llama.log ] || tail -15 llama.log'
