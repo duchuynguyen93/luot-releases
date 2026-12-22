@@ -1,0 +1,65 @@
+name: eval-speakers
+
+# Đo model nhìn tranh đoán ai nói với ai. Ảnh là truyện phạm vi công cộng (Wikimedia Commons).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        required: true
+        description: 'Nhánh / commit mã nguồn'
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        model:
+          - { id: e4b, repo: google/gemma-4-E4B-it-qat-q4_0-gguf, file: gemma-4-E4B_q4_0-it.gguf, mm: gemma-4-E4B-it-mmproj.gguf }
+          - { id: 12b, repo: google/gemma-4-12B-it-qat-q4_0-gguf, file: gemma-4-12b-it-qat-q4_0.gguf, mm: mmproj-gemma-4-12b-it-qat-q4_0.gguf }
+        run:
+          - { mode: text, tok: 0 }
+          - { mode: page, tok: 1120 }
+          - { mode: band, tok: 0 }
+          - { mode: band, tok: 1120 }
+          - { mode: crop, tok: 0 }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: duchuynguyen93/luot
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.LUOT_DEPLOY_KEY }}
+          persist-credentials: false
+          path: s
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          python-version: '3.12'
+      - name: Chay
+        env:
+          REPO: ${{ matrix.model.repo }}
+          FILE: ${{ matrix.model.file }}
+          MM: ${{ matrix.model.mm }}
+          MODE: ${{ matrix.run.mode }}
+          TOK: ${{ matrix.run.tok }}
+        run: |
+          mkdir -p l && curl -sfL https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-ubuntu-x64.tar.gz | tar xz -C l
+          for f in "$FILE" "$MM"; do curl -sfL --retry 3 -O "https://huggingface.co/$REPO/resolve/main/$f"; done
+          BIN="$PWD/$(find l -name llama-server -type f | head -1)"
+          EXTRA=(); [ "$TOK" = 0 ] || EXTRA=(--image-max-tokens "$TOK" --image-min-tokens "$TOK" -ub 2048 -b 2048)
+          LD_LIBRARY_PATH="$(dirname "$BIN")" "$BIN" -m "$FILE" --mmproj "$MM" "${EXTRA[@]}" --host 127.0.0.1 --port 47812 -c 8192 --jinja --reasoning off -np 1 --no-webui -t 4 > llama.log 2>&1 &
+          for i in $(seq 90); do curl -sf http://127.0.0.1:47812/health > /dev/null && break; sleep 2; done
+          curl -sf http://127.0.0.1:47812/health > /dev/null || { tail -20 llama.log; exit 1; }
+          cd s/engine && uv sync --extra cpu -q
+          uv run python -m luot_engine.evalkit.speakers http://127.0.0.1:47812 "$MODE" "$GITHUB_WORKSPACE/out.json"
+      - if: always()
+        run: '[ ! -f llama.log ] || tail -15 llama.log'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: sp-${{ matrix.model.id }}-${{ matrix.run.mode }}-${{ matrix.run.tok }}
+          path: out.json
+          retention-days: 7
