@@ -27,6 +27,8 @@ jobs:
           - { id: 12b, repo: google/gemma-4-12B-it-qat-q4_0-gguf, file: gemma-4-12b-it-qat-q4_0.gguf, mm: mmproj-gemma-4-12b-it-qat-q4_0.gguf }
         run:
           - ${{ fromJSON(inputs.run) }}
+        # mt: mỗi trang một máy (các trang độc lập); kiểu khác chạy cả bộ một lần
+        page: ${{ fromJSON(fromJSON(inputs.run).mode == 'mt' && '["0","1","2","3","4","5"]' || '[""]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -45,6 +47,7 @@ jobs:
           MM: ${{ matrix.model.mm }}
           MODE: ${{ matrix.run.mode }}
           TOK: ${{ matrix.run.tok }}
+          PAGE: ${{ matrix.page }}
         run: |
           mkdir -p l && curl -sfL https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-ubuntu-x64.tar.gz | tar xz -C l
           for f in "$FILE" "$MM"; do curl -sfL --retry 3 -O "https://huggingface.co/$REPO/resolve/main/$f"; done
@@ -54,13 +57,13 @@ jobs:
           for i in $(seq 90); do curl -sf http://127.0.0.1:47812/health > /dev/null && break; sleep 2; done
           curl -sf http://127.0.0.1:47812/health > /dev/null || { tail -20 llama.log; exit 1; }
           cd s/engine && uv sync --extra cpu -q
-          if [ "$MODE" = mt ]; then uv run python -m luot_engine.evalkit.speakers_mt http://127.0.0.1:47812 "$GITHUB_WORKSPACE/out.json"; exit; fi
+          if [ "$MODE" = mt ]; then uv run python -m luot_engine.evalkit.speakers_mt http://127.0.0.1:47812 "$GITHUB_WORKSPACE/out.json" "$PAGE"; exit; fi
           uv run python -m luot_engine.evalkit.speakers http://127.0.0.1:47812 "$MODE" "$GITHUB_WORKSPACE/out.json"
       - if: always()
         run: '[ ! -f llama.log ] || tail -15 llama.log'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: sp-${{ matrix.model.id }}-${{ matrix.run.mode }}-${{ matrix.run.tok }}
+          name: sp-${{ matrix.model.id }}-${{ matrix.run.mode }}-${{ matrix.run.tok }}-p${{ matrix.page }}
           path: out.json
           retention-days: 7
