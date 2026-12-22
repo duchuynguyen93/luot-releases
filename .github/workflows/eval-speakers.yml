@@ -10,7 +10,11 @@ on:
       run:
         required: true
         default: '{"mode":"page","tok":1120}'
-        description: 'mode: text | page | band | crop | mt (dịch có/không có người nói); tok = số token ảnh, 0 = mặc định'
+        description: 'mode: text | page | band | crop | mt (dịch có/không có người nói) | c-say | c-age (trả lời gọn); nhiều kiểu thì cách nhau bằng dấu phẩy; tok = số token ảnh, 0 = mặc định'
+
+      models:
+        required: true
+        default: '["e4b","12b"]'
 
 permissions:
   contents: read
@@ -22,13 +26,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        model:
-          - { id: e4b, repo: google/gemma-4-E4B-it-qat-q4_0-gguf, file: gemma-4-E4B_q4_0-it.gguf, mm: gemma-4-E4B-it-mmproj.gguf }
-          - { id: 12b, repo: google/gemma-4-12B-it-qat-q4_0-gguf, file: gemma-4-12b-it-qat-q4_0.gguf, mm: mmproj-gemma-4-12b-it-qat-q4_0.gguf }
-        run:
-          - ${{ fromJSON(inputs.run) }}
+        model: ${{ fromJSON(inputs.models) }}
+        run: ${{ fromJSON(format('[{0}]', inputs.run)) }}
         # mt: mỗi trang một máy (các trang độc lập); kiểu khác chạy cả bộ một lần
-        page: ${{ fromJSON(fromJSON(inputs.run).mode == 'mt' && '["0","1","2","3","4","5"]' || '[""]') }}
+        page: ${{ fromJSON(contains(inputs.run, '"mt"') && '["0","1","2","3","4","5"]' || '[""]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -42,13 +43,16 @@ jobs:
           python-version: '3.12'
       - name: Chay
         env:
-          REPO: ${{ matrix.model.repo }}
-          FILE: ${{ matrix.model.file }}
-          MM: ${{ matrix.model.mm }}
+          MODEL: ${{ matrix.model }}
           MODE: ${{ matrix.run.mode }}
           TOK: ${{ matrix.run.tok }}
           PAGE: ${{ matrix.page }}
         run: |
+          case "$MODEL" in
+            e4b) REPO=google/gemma-4-E4B-it-qat-q4_0-gguf FILE=gemma-4-E4B_q4_0-it.gguf MM=gemma-4-E4B-it-mmproj.gguf ;;
+            12b) REPO=google/gemma-4-12B-it-qat-q4_0-gguf FILE=gemma-4-12b-it-qat-q4_0.gguf MM=mmproj-gemma-4-12b-it-qat-q4_0.gguf ;;
+            *) echo "model lạ: $MODEL"; exit 1 ;;
+          esac
           mkdir -p l && curl -sfL https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-ubuntu-x64.tar.gz | tar xz -C l
           for f in "$FILE" "$MM"; do curl -sfL --retry 3 -O "https://huggingface.co/$REPO/resolve/main/$f"; done
           BIN="$PWD/$(find l -name llama-server -type f | head -1)"
@@ -64,6 +68,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: sp-${{ matrix.model.id }}-${{ matrix.run.mode }}-${{ matrix.run.tok }}-p${{ matrix.page }}
+          name: sp-${{ matrix.model }}-${{ matrix.run.mode }}-${{ matrix.run.tok }}-p${{ matrix.page }}
           path: out.json
           retention-days: 7
