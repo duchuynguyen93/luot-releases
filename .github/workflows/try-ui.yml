@@ -47,6 +47,9 @@ jobs:
           pnpm test:leftover; if ($LASTEXITCODE) { exit 1 }
           node scripts/fetch-llama.mjs; if ($LASTEXITCODE) { exit 1 }
           $o = pnpm test:llama; $o; if ($LASTEXITCODE -or ($o -match 'SKIP')) { exit 1 }
+          $m = Join-Path $env:RUNNER_TEMP 'tiny.gguf'
+          Invoke-WebRequest https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf -OutFile $m
+          "LUOT_TINY_MODEL=$m" >> $env:GITHUB_ENV
       - name: Thu bang chuot that
         shell: pwsh
         run: ./r/try-ui.ps1 -App (Resolve-Path s/app).Path -Out (New-Item -ItemType Directory -Force ui-out).FullName
