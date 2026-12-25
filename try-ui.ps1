@@ -65,7 +65,7 @@ foreach ($mode in 'native', 'custom') {
   $r = Rect; Click ($r.Rt - 23 - 8) ($r.T + 18); Check "$mode nut dong" ($p.WaitForExit(15000))
   if (-not $p.HasExited) { taskkill /PID $p.Id /T /F | Out-Null }
 }
-foreach ($sc in 'look', 'page', 'popup', 'dautrang', 'sleep') {
+foreach ($sc in 'look', 'page', 'popup', 'dautrang', 'sleep', 'baomat') {
   Say "== autotest $sc"
   $env:LUOT_DATA_DIR = Join-Path $env:RUNNER_TEMP "at-$sc"; $env:LUOT_AUTOTEST = '1'; $env:LUOT_AUTOTEST_SCENARIO = $sc; $env:LUOT_AUTOTEST_OUT = "$Out\at-$sc"
   $env:LUOT_ENGINE_URL = 'http://127.0.0.1:1'; $env:LUOT_TOKEN = 'test'; Remove-Item Env:LUOT_CAPTION -ErrorAction SilentlyContinue

@@ -40,6 +40,13 @@ jobs:
           pnpm install --frozen-lockfile
           if (-not (Test-Path node_modules/electron/dist/electron.exe)) { node node_modules/electron/install.js }
           pnpm build
+      - name: Don llama-server sot lai + khoa
+        shell: pwsh
+        working-directory: s/app
+        run: |
+          pnpm test:leftover; if ($LASTEXITCODE) { exit 1 }
+          node scripts/fetch-llama.mjs; if ($LASTEXITCODE) { exit 1 }
+          $o = pnpm test:llama; $o; if ($LASTEXITCODE -or ($o -match 'SKIP')) { exit 1 }
       - name: Thu bang chuot that
         shell: pwsh
         run: ./r/try-ui.ps1 -App (Resolve-Path s/app).Path -Out (New-Item -ItemType Directory -Force ui-out).FullName
