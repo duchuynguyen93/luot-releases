@@ -18,7 +18,7 @@ on:
         default: true
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -28,6 +28,7 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 75
+    # Job này chạy script của rất nhiều gói phụ thuộc: chỉ cho đọc, không có quyền ghi release hay ký attestation.
     steps:
       - name: Kiem tra ten tag
         shell: pwsh
@@ -90,6 +91,18 @@ jobs:
           Get-Content latest.yml
           Get-Item Luot-Setup.exe | Format-List Name, Length
 
+      # Giao cho job phat-hanh ngay, trước bước chạy thử: thứ được đăng là đúng thứ vừa build.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ban-cai
+          path: |
+            s/app/release/Luot-Setup.exe
+            s/app/release/Luot-Setup.exe.blockmap
+            s/app/release/latest.yml
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -105,9 +118,30 @@ jobs:
         run: |
           & r/test-install.ps1 -New (Resolve-Path s/app/release/Luot-Setup.exe).Path -Version $env:REF.TrimStart('v') -Sign (Resolve-Path s/scripts/sign-update.mjs).Path
 
+  phat-hanh:
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # tạo bản nháp
+      id-token: write # xin chứng chỉ Sigstore cho attestation
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ban-cai
+          path: out
+
+      # Ràng file với đúng lượt chạy này: scripts/publish.sh kiểm bằng `gh attestation verify` trước khi ký.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            out/Luot-Setup.exe
+            out/latest.yml
+
       - name: Phat hanh
         shell: pwsh
-        working-directory: s/app/release
+        working-directory: out
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
