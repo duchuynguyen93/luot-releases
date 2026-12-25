@@ -12,10 +12,6 @@ on:
         description: 'Có gì mới (hiện trong app và trang phát hành)'
         required: false
         default: ''
-      publish:
-        description: 'Phát hành luôn (bỏ chọn = chỉ tạo bản nháp)'
-        type: boolean
-        default: false
       app_smoke:
         description: 'Chạy thử app đã đóng gói'
         type: boolean
@@ -107,7 +103,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           REF: ${{ inputs.ref }}
         run: |
-          & r/test-install.ps1 -New (Resolve-Path s/app/release/Luot-Setup.exe).Path -Version $env:REF.TrimStart('v')
+          & r/test-install.ps1 -New (Resolve-Path s/app/release/Luot-Setup.exe).Path -Version $env:REF.TrimStart('v') -Sign (Resolve-Path s/scripts/sign-update.mjs).Path
 
       - name: Phat hanh
         shell: pwsh
@@ -117,12 +113,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           REF: ${{ inputs.ref }}
           NOTES: ${{ inputs.notes }}
-          PUBLISH: ${{ inputs.publish }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $ErrorActionPreference = 'Stop'
           $n = if ($env:NOTES) { $env:NOTES } else { "Lướt $env:REF" }
           $n | Set-Content -Encoding utf8 ../notes.md
-          # Tạo nháp, tải đủ file, rồi mới công khai: app không bao giờ thấy bản phát hành thiếu file.
+          # Chỉ tạo nháp. Ký + công khai làm trên máy người phát hành (scripts/publish.sh): khoá ký không bao giờ có ở đây.
           gh release create $env:REF --target main --draft --title "Lướt $env:REF" --notes-file ../notes.md Luot-Setup.exe Luot-Setup.exe.blockmap latest.yml
-          if ($env:PUBLISH -eq 'true') { gh release edit $env:REF --draft=false --latest }

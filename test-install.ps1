@@ -1,5 +1,5 @@
 # Thu tren Windows that: (A) cai de len app dang chay; (B) ban da phat hanh truoc do tu cap nhat len ban vua build.
-param([Parameter(Mandatory)][string]$New, [Parameter(Mandatory)][string]$Version)
+param([Parameter(Mandatory)][string]$New, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Sign)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $work = Join-Path $env:RUNNER_TEMP 'install-test'
@@ -37,6 +37,20 @@ Wait-Until { @(Inside | Where-Object Name -eq 'Luot').Count -gt 0 } 60 'app tu m
 Stop-All
 Remove-Item Env:LUOT_TRANSLATOR
 
+# Khoa thu sinh tai cho: app chi nhan khoa thu khi feed o 127.0.0.1. Khoa that khong bao gio co tren CI.
+function New-Key([string]$Name) {
+  $f = Join-Path $work "$Name.pem"
+  node -e "require('fs').writeFileSync(process.argv[1], require('crypto').generateKeyPairSync('ed25519').privateKey.export({format:'pem',type:'pkcs8'}))" $f
+  if ($LASTEXITCODE) { throw 'khong sinh duoc khoa thu' }
+  $f
+}
+function Sign-Feed([string]$Key, [string]$Feed) {
+  $pub = node $Sign $Key "$Feed\latest.yml"
+  if ($LASTEXITCODE) { throw 'khong ky duoc' }
+  $pub.Trim()
+}
+$key = New-Key 'khoa-thu'
+
 # Mo ban dang cai voi $Feed, cho no tu tai xong ban moi, dong app nhu nguoi dung bam X, roi cho $Done dung.
 function Test-SelfUpdate([string]$Name, [string]$Feed, [scriptblock]$Done) {
   Remove-Item "$env:LOCALAPPDATA\*-updater" -Recurse -Force -ErrorAction SilentlyContinue
@@ -71,6 +85,29 @@ Copy-Item $New $feed
 # Bo cai xoa sach thu muc cu truoc khi chep file moi: file danh dau bien mat = da that su cai lai.
 $mark = Join-Path (Split-Path (Exe)) 'danh-dau-cu.txt'
 'cu' | Set-Content $mark
+
+Write-Host '== B0. ban do khoa la ky phai bi tu choi'
+$env:LUOT_UPDATE_PUBKEY = Sign-Feed $key $feed
+Sign-Feed (New-Key 'khoa-la') $feed | Out-Null
+$env:LUOT_DATA_DIR = Join-Path $work 'dataB0'
+New-Item -ItemType Directory -Force "$env:LUOT_DATA_DIR\app" | Out-Null
+'{"setupDone":true,"llm":{"provider":"ollama"}}' | Set-Content -Encoding ascii "$env:LUOT_DATA_DIR\app\settings.json"
+$srv = Start-Process python -ArgumentList '-m', 'http.server', '48123', '--bind', '127.0.0.1', '--directory', "`"$feed`"" -PassThru -WindowStyle Hidden
+$env:LUOT_UPDATE_URL = 'http://127.0.0.1:48123/'
+Remove-Item "$env:LOCALAPPDATA\*-updater" -Recurse -Force -ErrorAction SilentlyContinue
+try {
+  $app = Start-Process (Exe) -PassThru -RedirectStandardOutput "$work\B0.out" -RedirectStandardError "$work\B0.err"
+  Wait-Until { Select-String -Path "$work\B0.out" -Pattern '\[updater\] T\S+ \S+ \S+ 99\.0\.0: ' -Quiet } 90 '[B0] app tu choi ban khong dung chu ky'
+  Start-Sleep 5
+  if (Get-ChildItem "$env:LOCALAPPDATA\*-updater\pending" -File -ErrorAction SilentlyContinue) { throw '[B0] van tai ban bi tu choi' }
+  taskkill /PID $app.Id | Out-Host
+  Start-Sleep 8
+  if (-not (Test-Path $mark)) { throw '[B0] van cai ban bi tu choi' }
+} catch { Get-Content "$work\B0.out" -Tail 60 | Where-Object { $_ -match 'updater' } | Out-Host; throw }
+finally { Remove-Item Env:LUOT_UPDATE_URL; Stop-Process $srv -Force -ErrorAction SilentlyContinue }
+Stop-All
+
+Sign-Feed $key $feed | Out-Null
 Test-SelfUpdate 'B' $feed { -not (Test-Path $mark) -and (Ver) -eq $Version }
 
 Write-Host '== C. nguon cap nhat mac dinh (GitHub) doc duoc'
@@ -86,5 +123,9 @@ if (-not $prev -or $prev -eq 'v0.2.0') { Write-Host "bo qua D (ban truoc: $prev;
 gh release download $prev -p Luot-Setup.exe -D "$work\prev" --clobber
 Install "$work\prev\Luot-Setup.exe"
 if ("v$(Ver)" -ne $prev) { throw "khong ha duoc ve ban cu, dang la $(Ver)" }
-Test-SelfUpdate 'D' (Split-Path $New) { (Ver) -eq $Version }
+$feedD = Join-Path $work 'feedD'
+New-Item -ItemType Directory -Force $feedD | Out-Null
+Copy-Item $New, "$(Split-Path $New)\latest.yml" $feedD
+$env:LUOT_UPDATE_PUBKEY = Sign-Feed $key $feedD
+Test-SelfUpdate 'D' $feedD { (Ver) -eq $Version }
 Write-Host 'TU CAP NHAT OK'
